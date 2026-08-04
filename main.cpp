@@ -60,6 +60,12 @@ bool has_valid_content_length(const HttpRequest &request);
 
 void handle_client(int client_fd);
 
+void add_poll_fd(std::vector<pollfd> &fds, int fd);
+
+void remove_poll_fd(std::vector<pollfd> &fds, size_t index);
+
+int run_poll_loop(int sockfd);
+
 bool has_valid_content_length(const HttpRequest &request)
 {
     auto it = request.headers.find("Content-Length");
@@ -415,6 +421,69 @@ void handle_client(int client_fd)
     }
 }
 
+void add_poll_fd(std::vector<pollfd> &fds, int fd)
+{
+    pollfd new_fd;
+    new_fd.fd = fd;
+    new_fd.events = POLLIN;
+    new_fd.revents = 0;
+
+    fds.push_back(new_fd);
+}
+
+void remove_poll_fd(std::vector<pollfd> &fds, size_t index)
+{
+    close(fds[index].fd);
+    fds.erase(fds.begin() + index);
+}
+
+int run_poll_loop(int sockfd)
+{
+    std::vector<pollfd> fds;
+
+    add_poll_fd(fds, sockfd);
+
+    while (true)
+    {
+        int poll_result = poll(fds.data(), fds.size(), -1);
+
+        if (poll_result == -1)
+        {
+            std::cout << "poll failed\n";
+            close(sockfd);
+            return 1;
+        }
+
+        for (size_t i = 0; i < fds.size(); i++)
+        {
+            if (fds[i].revents & POLLIN)
+            {
+                if (fds[i].fd == sockfd)
+                {
+                    int client_fd = accept(sockfd, nullptr, nullptr);
+
+                    if (client_fd == -1)
+                    {
+                        std::cout << "Accept Failed\n";
+                        continue;
+                    }
+
+                    std::cout << "Client Socket Success\n";
+                    add_poll_fd(fds, client_fd);
+                }
+                else
+                {
+                    handle_client(fds[i].fd);
+                    remove_poll_fd(fds, i);
+                    i--;
+                }
+            }
+        }
+    }
+
+    return 0;
+}
+
 int main()
 {
     // Socket
@@ -483,64 +552,5 @@ int main()
         std::cout << "Listening on port: " << PORT << "\n";
     }
 
-    std::vector<pollfd> fds;
-
-    pollfd server_poll_fd;
-    server_poll_fd.fd = sockfd;
-    server_poll_fd.events = POLLIN;
-    server_poll_fd.revents = 0;
-
-    fds.push_back(server_poll_fd);
-
-    while (true)
-    {
-        int poll_result = poll(fds.data(), fds.size(), -1);
-
-        if (poll_result == -1)
-        {
-            std::cout << "poll failed\n";
-            close(sockfd);
-            return 1;
-        }
-
-        for (size_t i = 0; i < fds.size(); i++)
-        {
-            if (fds[i].revents & POLLIN)
-            {
-                if (fds[i].fd == sockfd)
-                {
-                    int client_fd = accept(sockfd, nullptr, nullptr);
-
-                    if (client_fd == -1)
-                    {
-                        std::cout << "Accept Failed\n";
-                        continue;
-                    }
-
-                    std::cout << "Client Socket Success\n";
-
-                    pollfd client_poll_fd;
-                    client_poll_fd.fd = client_fd;
-                    client_poll_fd.events = POLLIN;
-                    client_poll_fd.revents = 0;
-
-                    fds.push_back(client_poll_fd);
-                }
-                else
-                {
-                    int client_fd = fds[i].fd;
-
-                    handle_client(client_fd);
-                    close(client_fd);
-
-                    fds.erase(fds.begin() + i);
-                    i--;
-                }
-            }
-        }
-    }
-
-    close(sockfd);
-
-    return 0;
+    return run_poll_loop(sockfd);
 }
