@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <poll.h>
 #include <vector>
+#include <fcntl.h>
+#include <cerrno>
 
 #define BUFFER_SIZE 4096
 #define PORT 8080
@@ -59,6 +61,8 @@ std::string build_http_message(const HttpResponse &response);
 bool has_valid_content_length(const HttpRequest &request);
 
 void handle_client(int client_fd);
+
+bool set_nonblocking(int fd);
 
 void add_poll_fd(std::vector<pollfd> &fds, int fd);
 
@@ -397,6 +401,12 @@ void handle_client(int client_fd)
     }
     else
     {
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        {
+            std::cout << "No data available right now\n";
+            return;
+        }
+
         std::cout << "Data receive fail\n";
         return;
     }
@@ -413,12 +423,37 @@ void handle_client(int client_fd)
 
     if (bytes_send == -1)
     {
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        {
+            std::cerr << "Socket not ready for send\n";
+            return;
+        }
+
         std::cerr << "Error in sending data\n";
     }
     else
     {
         std::cout << "Data sent successfully\n";
     }
+}
+
+bool set_nonblocking(int fd)
+{
+    int flags = fcntl(fd, F_GETFL, 0);
+
+    if (flags == -1)
+    {
+        return false;
+    }
+
+    int result = fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+    if (result == -1)
+    {
+        return false;
+    }
+
+    return true;
 }
 
 void add_poll_fd(std::vector<pollfd> &fds, int fd)
@@ -456,20 +491,50 @@ int run_poll_loop(int sockfd)
 
         for (size_t i = 0; i < fds.size(); i++)
         {
+            if (fds[i].revents & (POLLHUP | POLLERR | POLLNVAL))
+            {
+                if (fds[i].fd == sockfd)
+                {
+                    std::cout << "Server socket error\n";
+                    close(sockfd);
+                    return 1;
+                }
+
+                std::cout << "Client socket closed or errored\n";
+                remove_poll_fd(fds, i);
+                i--;
+                continue;
+            }
+
             if (fds[i].revents & POLLIN)
             {
                 if (fds[i].fd == sockfd)
                 {
-                    int client_fd = accept(sockfd, nullptr, nullptr);
-
-                    if (client_fd == -1)
+                    while (true)
                     {
-                        std::cout << "Accept Failed\n";
-                        continue;
-                    }
+                        int client_fd = accept(sockfd, nullptr, nullptr);
 
-                    std::cout << "Client Socket Success\n";
-                    add_poll_fd(fds, client_fd);
+                        if (client_fd == -1)
+                        {
+                            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                            {
+                                break;
+                            }
+
+                            std::cout << "Accept Failed\n";
+                            break;
+                        }
+
+                        if (!set_nonblocking(client_fd))
+                        {
+                            std::cout << "Failed to set client non-blocking\n";
+                            close(client_fd);
+                            continue;
+                        }
+
+                        std::cout << "Client Socket Success\n";
+                        add_poll_fd(fds, client_fd);
+                    }
                 }
                 else
                 {
@@ -497,6 +562,17 @@ int main()
     else
     {
         std::cout << "Socket Success\n";
+    }
+
+    if (!set_nonblocking(sockfd))
+    {
+        std::cout << "Failed to set server socket non-blocking\n";
+        close(sockfd);
+        return 1;
+    }
+    else
+    {
+        std::cout << "Server socket non-blocking success\n";
     }
 
     // Address setup
