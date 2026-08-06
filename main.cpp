@@ -37,37 +37,21 @@ struct HttpResponse
 
 // Function prototypes
 void log_request(const HttpRequest &request, const HttpResponse &response);
-
 void remove_trailing_carriage_return(std::string &line);
-
 HttpRequest parse_http_request(const std::string &request_text);
-
 std::string get_content_type(const std::string &filePath);
-
 HttpResponse make_error_response(const std::string &status, const std::string &message);
-
 bool is_safe_path(const std::string &path);
-
 HttpResponse build_file_response(const HttpRequest &request);
-
 HttpResponse build_echo_response(const HttpRequest &request);
-
 HttpResponse build_delete_response(const HttpRequest &request);
-
 HttpResponse build_response(const HttpRequest &request);
-
 std::string build_http_message(const HttpResponse &response);
-
 bool has_valid_content_length(const HttpRequest &request);
-
 void handle_client(int client_fd);
-
 bool set_nonblocking(int fd);
-
 void add_poll_fd(std::vector<pollfd> &fds, int fd);
-
 void remove_poll_fd(std::vector<pollfd> &fds, size_t index);
-
 int run_poll_loop(int sockfd);
 
 bool has_valid_content_length(const HttpRequest &request)
